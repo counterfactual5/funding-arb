@@ -77,26 +77,11 @@ jobs:
           fi
 
       # ----------------------------------------------------------------
-      # Step 1 — Telegram broadcast (top-N digest)
-      # ----------------------------------------------------------------
-      - name: Push digest to Telegram
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          python scripts/notify/telegram_push.py \
-            --min-edge "${{ github.event.inputs.min_edge || '0.0' }}" \
-            --top "${{ github.event.inputs.top_n || '10' }}" \
-            --prev-snapshot /tmp/prev-snapshot.json \
-            ${{ github.event.inputs.source == 'cron' && '--skip-if-unchanged' || '' }} \
-            ${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.include_dex == 'true') && '--include-dex' || '' }}
-
-      # ----------------------------------------------------------------
-      # Step 2 — Snapshot for the Vercel demo (commit to gh-pages orphan)
+      # Step 1 — Snapshot for the Vercel demo (single unified scan)
       # ----------------------------------------------------------------
       # Always runs — even if Telegram secrets aren't set, the demo site
-      # should still refresh. Telegram skips itself gracefully when the
-      # secrets are missing (see telegram_push.py).
+      # should still refresh. This single pass scans all venues once and saves
+      # the snapshot to /tmp/scanner-latest.json.
       - name: Build demo snapshot
         run: |
           python scripts/notify/snapshot_to_pages.py \
@@ -104,6 +89,21 @@ jobs:
             --top 30 \
             --min-edge "${{ github.event.inputs.min_edge || '0.0' }}" \
             ${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.include_dex == 'true') && '--include-dex' || '' }}
+
+      # ----------------------------------------------------------------
+      # Step 2 — Telegram broadcast (reuses scan snapshot to eliminate redundant I/O)
+      # ----------------------------------------------------------------
+      - name: Push digest to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python scripts/notify/telegram_push.py \
+            --from-snapshot /tmp/scanner-latest.json \
+            --min-edge "${{ github.event.inputs.min_edge || '0.0' }}" \
+            --top "${{ github.event.inputs.top_n || '10' }}" \
+            --prev-snapshot /tmp/prev-snapshot.json \
+            ${{ github.event.inputs.source == 'cron' && '--skip-if-unchanged' || '' }}
 
       - name: Publish snapshot to gh-pages
         env:

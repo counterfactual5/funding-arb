@@ -548,6 +548,11 @@ def main() -> int:
         "--prev-snapshot (anti-spam for hourly cron)",
     )
     parser.add_argument(
+        "--from-snapshot",
+        default=None,
+        help="Path to an existing scanner snapshot JSON (avoids redundant re-scanning)",
+    )
+    parser.add_argument(
         "--persistence-days",
         type=int,
         default=3,
@@ -578,27 +583,40 @@ def main() -> int:
         )
         return 0
 
-    venues = _resolve_venues(args.venues, args.include_dex)
-    print(f"[push] scanning venues={venues} min_edge={args.min_edge}", file=sys.stderr)
-
-    t0 = time.time()
-    try:
-        result = scan_pure_futures_spreads(
-            venues=venues,
-            min_spread=args.min_spread,
-            min_edge=args.min_edge,
-            max_mark_spread_pct=args.max_mark_spread,
-            workers=args.workers,
+    if args.from_snapshot:
+        print(
+            f"[push] loading scan result from snapshot: {args.from_snapshot}",
+            file=sys.stderr,
         )
-    except Exception as e:
-        print(f"[push] scanner raised: {e}", file=sys.stderr)
-        return 2
-    elapsed = time.time() - t0
-    print(
-        f"[push] scan done in {elapsed:.1f}s — "
-        f"{result.get('total_spreads_found', 0)} candidates",
-        file=sys.stderr,
-    )
+        try:
+            with open(args.from_snapshot, "r", encoding="utf-8") as f:
+                snap = json.load(f)
+            result = snap.get("scanner_opportunities", snap)
+        except Exception as e:
+            print(f"[push] failed to load snapshot: {e}", file=sys.stderr)
+            return 2
+    else:
+        venues = _resolve_venues(args.venues, args.include_dex)
+        print(f"[push] scanning venues={venues} min_edge={args.min_edge}", file=sys.stderr)
+
+        t0 = time.time()
+        try:
+            result = scan_pure_futures_spreads(
+                venues=venues,
+                min_spread=args.min_spread,
+                min_edge=args.min_edge,
+                max_mark_spread_pct=args.max_mark_spread,
+                workers=args.workers,
+            )
+        except Exception as e:
+            print(f"[push] scanner raised: {e}", file=sys.stderr)
+            return 2
+        elapsed = time.time() - t0
+        print(
+            f"[push] scan done in {elapsed:.1f}s — "
+            f"{result.get('total_spreads_found', 0)} candidates",
+            file=sys.stderr,
+        )
 
     prev_index = _load_prev_index(args.prev_snapshot)
     top, _ = rank_rows(result, args.top)
